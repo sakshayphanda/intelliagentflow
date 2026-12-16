@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from backend.agents import AgentConfig, run_agent
 from backend.chat import router as chat_router
+from backend.document_text import MAX_WORKFLOW_INPUT
 from backend.invoice_policy import search_policy
 from backend.invoices import Invoice, InvoiceCheck, check_invoice, extract_local, extract_with_ai
 from backend.mcp_tools import list_tools
@@ -31,6 +32,7 @@ class Step(BaseModel):
 
 class InputStep(Step):
     kind: Literal["input"]
+    value: str = Field(default="", max_length=MAX_WORKFLOW_INPUT)
 
 
 class TransformStep(Step):
@@ -156,10 +158,12 @@ async def mcp_tools():
 
 @app.post("/api/run")
 def run(workflow: Workflow) -> RunResult:
-    return advance(prepare_execution(workflow))
+    execution = prepare_execution(workflow)
+    return advance(execution)
 
 
 def prepare_execution(workflow: Workflow) -> Execution:
+    """Validate the graph and order each step after its input."""
     nodes = {node.id: node for node in workflow.nodes}
     validate_nodes(nodes, len(workflow.nodes))
 
@@ -229,12 +233,14 @@ def validate_connections(node: WorkflowStep, has_input: bool, ports: set[str | N
 @app.post("/api/run/{token}/review")
 def review(token: str, request: ReviewDecision) -> RunResult:
     with pending_lock:
+        # Removing the token under the lock allows a single request to resume the run.
         pending = pending_reviews.pop(token, None)
     if pending is None or pending[0] <= monotonic():
         raise HTTPException(404, "This approval has expired or already been resolved.")
 
-    execution = pending[1]
-    step = execution.results[execution.order[execution.position]]
+    _, execution = pending
+    waiting_step_id = execution.order[execution.position]
+    step = execution.results[waiting_step_id]
     approved = request.decision == "approve"
     step.status = "approved" if approved else "rejected"
     if isinstance(step.value, InvoiceCheck):
@@ -244,6 +250,7 @@ def review(token: str, request: ReviewDecision) -> RunResult:
 
 
 def advance(execution: Execution) -> RunResult:
+    """Run from the current step until approval is needed or the workflow ends."""
     while execution.position < len(execution.order):
         node = execution.nodes[execution.order[execution.position]]
         result = execute_node(node, execution)
@@ -259,10 +266,12 @@ def execute_node(node: WorkflowStep, execution: Execution) -> StepResult:
     link = execution.incoming.get(node.id)
     value: StepValue = node.value
     if link:
-        previous = execution.results[link.source]
-        if previous.status in {"skipped", "rejected"} or previous.branch != link.port:
+        upstream = execution.results[link.source]
+        upstream_stopped = upstream.status in {"skipped", "rejected"}
+        follows_other_branch = upstream.branch != link.port
+        if upstream_stopped or follows_other_branch:
             return StepResult(id=node.id, label=node.label, status="skipped")
-        value = previous.value if previous.value is not None else ""
+        value = upstream.value if upstream.value is not None else ""
 
     if isinstance(node, ApprovalStep):
         return StepResult(id=node.id, label=node.label, status="waiting", value=value)
@@ -305,7 +314,10 @@ def process_value(node: WorkflowStep, value: StepValue) -> StepValue:
         text = require_text(node, value)
         if not text.strip():
             raise HTTPException(422, "Enter invoice text before running extraction.")
-        return extract_with_ai(text) if node.extraction == "openai" else extract_local(text)
+        # Existing saved workflows use "openai" to select AI extraction with either provider.
+        if node.extraction == "openai":
+            return extract_with_ai(text)
+        return extract_local(text)
     if isinstance(node, OutputStep) and node.value and isinstance(value, str):
         return f"{node.value}: {value}"
     return value

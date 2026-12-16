@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from backend.agents import AgentConfig, run_agent
+from backend.document_text import MAX_WORKFLOW_INPUT
 from backend.invoices import extract_local, extract_with_ai
 from backend.ollama import chat
 from backend.retrieval import demo_index
@@ -28,14 +29,14 @@ class ProviderTests(unittest.TestCase):
         return chat
 
     def test_agent_uses_ollama_without_openai_configuration(self):
-        with patch("backend.agents.ChatOllama") as local, patch("backend.agents.ChatOpenAI") as fallback:
+        with patch("backend.chat_models.ChatOllama") as local, patch("backend.chat_models.ChatOpenAI") as fallback:
             self.set_model_replies(local, AIMessage(content="Local result"))
             self.assertEqual(run_agent(self.agent, "Input"), "Local result")
             fallback.assert_not_called()
 
     def test_agent_falls_back_with_original_input_and_openai_model(self):
         os.environ.update(OPENAI_API_KEY="test-key", INTELLIFLOW_OPENAI_MODEL="fallback-model")
-        with patch("backend.agents.ChatOllama") as local, patch("backend.agents.ChatOpenAI") as fallback:
+        with patch("backend.chat_models.ChatOllama") as local, patch("backend.chat_models.ChatOpenAI") as fallback:
             self.set_model_replies(local, AIMessage(content=""))
             openai = self.set_model_replies(fallback, AIMessage(content="Fallback"))
             self.assertEqual(run_agent(self.agent, "Original"), "Fallback")
@@ -45,7 +46,7 @@ class ProviderTests(unittest.TestCase):
     def test_ollama_tool_result_is_returned_to_model(self):
         self.agent.tools = {"count_words"}
         call = {"name": "count_words", "args": {"text": "one two"}, "id": "call_1"}
-        with patch("backend.agents.ChatOllama") as local:
+        with patch("backend.chat_models.ChatOllama") as local:
             chat = self.set_model_replies(local, AIMessage(content="", tool_calls=[call]), AIMessage(content="Two words"))
             self.assertEqual(run_agent(self.agent, "Count"), "Two words")
             self.assertEqual(
@@ -55,7 +56,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_unavailable_tool_and_missing_fallback_report_error(self):
         call = {"name": "count_words", "args": {"text": "hello"}, "id": "call_1"}
-        with patch("backend.agents.ChatOllama") as local, self.assertRaises(HTTPException) as error:
+        with patch("backend.chat_models.ChatOllama") as local, self.assertRaises(HTTPException) as error:
             self.set_model_replies(local, AIMessage(content="", tool_calls=[call]))
             run_agent(self.agent, "Input")
         self.assertEqual(error.exception.status_code, 503)
@@ -66,7 +67,7 @@ class ProviderTests(unittest.TestCase):
         count = {"name": "count_words", "args": {"text": "unopened items"}, "id": "count"}
         self.addCleanup(demo_index.cache_clear)
 
-        with patch("backend.agents.ChatOllama") as local, patch("backend.retrieval.OllamaEmbeddings") as embeddings:
+        with patch("backend.chat_models.ChatOllama") as local, patch("backend.retrieval.OllamaEmbeddings") as embeddings:
             embedder = embeddings.return_value
             embedder.embed_documents.side_effect = lambda texts: [
                 [1.0, 0.0] if "unopened" in text else [0.0, 1.0] for text in texts
@@ -87,14 +88,14 @@ class ProviderTests(unittest.TestCase):
         responses = [AIMessage(content="", tool_calls=[
             {"name": "count_words", "args": {"text": "hello"}, "id": str(turn)},
         ]) for turn in range(4)]
-        with patch("backend.agents.ChatOllama") as local, self.assertRaises(HTTPException) as error:
+        with patch("backend.chat_models.ChatOllama") as local, self.assertRaises(HTTPException) as error:
             self.set_model_replies(local, *responses)
             run_agent(self.agent, "Input")
         self.assertEqual(error.exception.__cause__.detail, "The agent exceeded its tool-call limit.")
 
     def test_input_validation_does_not_call_a_provider(self):
-        with patch("backend.agents.ChatOllama") as local, self.assertRaises(HTTPException) as error:
-            run_agent(self.agent, "x" * 10001)
+        with patch("backend.chat_models.ChatOllama") as local, self.assertRaises(HTTPException) as error:
+            run_agent(self.agent, "x" * (3 * MAX_WORKFLOW_INPUT + 1))
         self.assertEqual(error.exception.status_code, 422)
         local.assert_not_called()
 
@@ -107,8 +108,8 @@ class ProviderTests(unittest.TestCase):
         with (
             patch("backend.agents.list_tools", return_value=tools),
             patch("backend.agents.call_tool", return_value="found") as mcp_call,
-            patch("backend.agents.ChatOllama") as local,
-            patch("backend.agents.ChatOpenAI") as fallback,
+            patch("backend.chat_models.ChatOllama") as local,
+            patch("backend.chat_models.ChatOpenAI") as fallback,
             self.assertRaises(HTTPException) as error,
         ):
             self.set_model_replies(local, AIMessage(content="", tool_calls=[call]), ConnectionError("Ollama unavailable"))
@@ -130,6 +131,17 @@ class ProviderTests(unittest.TestCase):
         with patch("backend.invoices.chat", return_value={"content": "{}"}), patch("backend.invoices.extract_with_openai", return_value=invoice) as fallback:
             self.assertEqual(extract_with_ai("original"), invoice)
             fallback.assert_called_once_with("original")
+
+    def test_long_invoice_combines_sections_and_flags_conflicting_values(self):
+        first = extract_local("Invoice number: INV-1\nTotal: 100")
+        last = extract_local("Supplier: Test Supplier\nTotal: 200")
+        text = "Beginning " * 520 + "\n\n" + "Ending " * 750
+        with patch("backend.invoices.extract_with_ollama", side_effect=[first, last]) as extract:
+            invoice = extract_with_ai(text)
+        self.assertEqual(extract.call_count, 2)
+        self.assertEqual(invoice.invoice_number, "INV-1")
+        self.assertEqual(invoice.supplier, "Test Supplier")
+        self.assertIsNone(invoice.total)
 
     def test_ollama_network_failure_is_reported(self):
         with patch("backend.ollama.urlopen", side_effect=URLError("offline")), self.assertRaises(HTTPException) as error:

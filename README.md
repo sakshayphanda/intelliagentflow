@@ -23,7 +23,7 @@ npm run dev
 ## Try invoice processing
 
 1. Open http://localhost:5173 and select **Run workflow** to try the sample invoice.
-2. Select **Invoice document** to paste text or load a UTF-8 `.txt` file or a PDF with selectable text. Imported text is editable in the Input node and limited to 10,000 characters. The local invoice extractor reads labeled lines such as `Invoice number: INV-2048`.
+2. Select **Invoice document** to paste text or load a UTF-8 `.txt` file or a PDF with selectable text. Workflow PDFs support up to 5 MB, 40 pages, and 60,000 extracted characters. Imported text stays editable in the Input node. The local invoice extractor reads labeled lines such as `Invoice number: INV-2048`.
 3. Change the sample total to `11900.00` and rerun to try the approval route. Review the flagged fields, then approve or reject. Valid and approved records can be downloaded as JSON.
 4. If an older workflow is already saved, open the invoice example from the node library or visit http://localhost:5173/?example=invoice to use a separate browser slot.
 
@@ -46,6 +46,8 @@ The editor also supports generic text transforms, keyword branching, and approva
 ## Use a saved agent
 
 Open **Agents** and save an agent with a name, system prompt, and optional model and tools. In **Builder**, add an **AI agent** node, select the saved agent in the inspector, and connect it between a source step and a downstream step. LangChain sends the previous step's text or JSON and the selected tool definitions to the model. The agent returns text to the workflow.
+
+For inputs over 10,000 characters, AI agents gather relevant notes from overlapping sections before producing one result. Agent tools are available during the final pass. Use this mode for summaries and focused questions. The final pass works from those notes, so exact full-document counts and verbatim transformations require access to the original text. AI invoice extraction processes long input by section and leaves conflicting fields blank for validation.
 
 Run Ollama and pull its model (`ollama pull llama3.2`). Agents and AI invoice extraction use `http://localhost:11434` and `llama3.2` by default. Override these with `INTELLIFLOW_OLLAMA_URL` and `INTELLIFLOW_OLLAMA_MODEL` on the API server. Choose an Ollama model that supports tools when using agent tools.
 
@@ -70,6 +72,18 @@ LangGraph routes an agent turn from the model to a selected tool and back to the
 To send an interview demo trace to LangSmith, set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and the applicable LangSmith project or agent environment on the API server. Use `LANGSMITH_HIDE_INPUTS=true` and `LANGSMITH_HIDE_OUTPUTS=true` to omit prompt and document text from trace inputs and outputs. Restart the API and look for `IntelliAgentFlow agent` with its model and tool steps. See the [LangSmith setup guide](https://docs.langchain.com/langsmith/trace-with-langgraph).
 
 Use `npm run build` in `frontend/` to type-check the editor and create a production bundle. FastAPI's interactive API documentation is at http://127.0.0.1:8000/docs.
+
+## Backend walkthrough
+
+**Start with an invoice that needs review.** Set the sample total to `11900.00`, then follow the run through these files.
+
+1. [`main.py`](backend/main.py) receives the workflow at `POST /api/run`. `prepare_execution()` validates the graph and orders each step after its input. `advance()` follows that order until the run finishes or needs approval.
+2. [`invoices.py`](backend/invoices.py) extracts a typed `Invoice`. The local parser reads labeled lines. In AI mode, `extract_with_ai()` tries Ollama first through [`ollama.py`](backend/ollama.py). OpenAI fallback uses the same invoice schema. `check_invoice()` applies the business rules and reconciles the amounts in Python.
+3. [`main.py`](backend/main.py) stops at the approval step and returns a token. `review()` consumes the token and resumes the run. A rejection skips downstream steps. An approval exports the invoice with its issues and any attached policy citations.
+
+**Follow an agent run next.** In [`agents.py`](backend/agents.py), `run_agent()` loads the selected tools and starts the graph. `ask_model()` produces an answer or a tool request. `run_requested_tool()` checks the call limit, runs the selected tool, and adds the result to the conversation for the next model turn. OpenAI fallback starts from the original input, so the runner stops after an MCP attempt to avoid replaying it.
+
+**Follow a PDF Chat turn.** [`chat.py`](backend/chat.py) retrieves excerpts, attaches them to the latest question, and asks Ollama for a reply. The request must permit sending excerpts before Chat can fall back to OpenAI. [`chat_models.py`](backend/chat_models.py) creates the model clients shared by Chat and agents.
 
 ## Interview lab
 

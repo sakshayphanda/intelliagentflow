@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langsmith import tracing_context
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from backend.agents import ollama_model, openai_model
+from backend.chat_models import ollama_model, openai_model
 from backend.pdf_documents import MAX_PDF_PAGES, MAX_PDF_TEXT, PdfPage
 from backend.retrieval import pdf_passages
 
@@ -49,42 +49,56 @@ class ChatReply(BaseModel):
     passages: list[PdfPage] = Field(default_factory=list)
 
 
-def answer(model: BaseChatModel, messages: list[BaseMessage], provider: str) -> str:
-    try:
-        with tracing_context(enabled=False):
-            response = model.invoke(messages)
-        text = response.text.strip()
-        if not text or response.response_metadata.get("status") in {"failed", "incomplete", "cancelled"}:
-            raise ValueError("Incomplete model response")
-        return text
-    except Exception as error:
-        raise HTTPException(502, f"{provider} could not complete the chat response.") from error
-
-
 @router.post("/api/chat")
 def send_chat(request: ChatRequest) -> ChatReply:
+    messages, passages = prepare_messages(request)
+
+    try:
+        reply = get_model_reply(ollama_model(), messages, "Ollama")
+        return ChatReply(content=reply, provider="Ollama", passages=passages)
+    except HTTPException:
+        # Sending PDF excerpts to OpenAI requires permission for this request.
+        if request.pages and not request.allow_pdf_fallback:
+            raise
+        api_key = os.environ.get("OPENAI_API_KEY")
+        fallback_model = os.environ.get("INTELLIFLOW_OPENAI_MODEL")
+        if not api_key or not fallback_model:
+            raise
+
+    reply = get_model_reply(openai_model(fallback_model, api_key), messages, "OpenAI")
+    return ChatReply(content=reply, provider="OpenAI", passages=passages)
+
+
+def prepare_messages(request: ChatRequest) -> tuple[list[BaseMessage], list[PdfPage]]:
     question = request.messages[-1].content
-    passages = []
+    passages: list[PdfPage] = []
     prompt = "You are a helpful assistant. Answer the user's question directly."
     if request.pages:
-        previous_question = request.messages[-3].content if len(request.messages) > 2 else ""
-        search_query = f"{question}\n{previous_question[:400]}" if previous_question else question
+        search_query = question
+        # Include the prior user question to give short follow-ups some context.
+        if len(request.messages) > 2:
+            previous_question = request.messages[-3].content
+            search_query = f"{question}\n{previous_question[:400]}"
         passages = pdf_passages(request.pages, search_query)
         prompt = PDF_PROMPT
         question = json.dumps({"question": question, "excerpts": [page.model_dump() for page in passages]})
 
     messages: list[BaseMessage] = [SystemMessage(content=prompt)]
-    messages.extend(
-        (HumanMessage if item.role == "user" else AIMessage)(content=item.content)
-        for item in request.messages[:-1]
-    )
+    for item in request.messages[:-1]:
+        message = HumanMessage(content=item.content) if item.role == "user" else AIMessage(content=item.content)
+        messages.append(message)
     messages.append(HumanMessage(content=question))
+    return messages, passages
 
+
+def get_model_reply(model: BaseChatModel, messages: list[BaseMessage], provider: str) -> str:
     try:
-        return ChatReply(content=answer(ollama_model(), messages, "Ollama"), provider="Ollama", passages=passages)
-    except HTTPException:
-        api_key = os.environ.get("OPENAI_API_KEY")
-        model = os.environ.get("INTELLIFLOW_OPENAI_MODEL")
-        if not api_key or not model or (request.pages and not request.allow_pdf_fallback):
-            raise
-    return ChatReply(content=answer(openai_model(model, api_key), messages, "OpenAI"), provider="OpenAI", passages=passages)
+        with tracing_context(enabled=False):
+            response = model.invoke(messages)
+        text = response.text.strip()
+        status = response.response_metadata.get("status")
+        if not text or status in {"failed", "incomplete", "cancelled"}:
+            raise ValueError("Incomplete model response")
+        return text
+    except Exception as error:
+        raise HTTPException(502, f"{provider} could not complete the chat response.") from error

@@ -52,6 +52,52 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertIn("no selectable text", response.json()["detail"])
 
+    def test_workflow_accepts_page_separators_at_the_pdf_text_limit(self):
+        pdf = sample_pdf(*["x" * 1_500] * 40)
+        response = self.client.post("/api/pdf/extract", content=pdf, headers={"Content-Type": "application/pdf"})
+        self.assertEqual(response.status_code, 200, response.text)
+        text = "\n\n".join(page["text"] for page in response.json()["pages"])
+        self.assertEqual(len(text), 60_078)
+        response = self.client.post("/api/run", json={
+            "nodes": [
+                {"id": "in", "kind": "input", "label": "Document", "value": text},
+                {"id": "out", "kind": "output", "label": "Result"},
+            ],
+            "edges": [{"source": "in", "target": "out"}],
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["outputs"][0]["value"], text)
+
+    def test_long_pdf_runs_through_an_agent_in_sections(self):
+        pdf = sample_pdf("Opening fact " + "alpha " * 670, "beta " * 800, "gamma " * 670 + "closing fact")
+        response = self.client.post("/api/pdf/extract", content=pdf, headers={"Content-Type": "application/pdf"})
+        self.assertEqual(response.status_code, 200, response.text)
+        text = "\n\n".join(page["text"] for page in response.json()["pages"])
+        self.assertGreater(len(text), 10_000)
+        model = Mock()
+        model.invoke.side_effect = [
+            AIMessage(content=reply) for reply in ("Opening fact", "Middle fact", "Closing fact", "Combined result")
+        ]
+        payload = {
+            "nodes": [
+                {"id": "in", "kind": "input", "label": "Document", "value": text},
+                {"id": "agent", "kind": "agent", "label": "Summarize", "agentId": "summary"},
+                {"id": "out", "kind": "output", "label": "Summary"},
+            ],
+            "edges": [{"source": "in", "target": "agent"}, {"source": "agent", "target": "out"}],
+            "agents": [{"id": "summary", "name": "Summarizer", "prompt": "Summarize in one sentence."}],
+        }
+        with patch("backend.agents.ollama_model", return_value=model):
+            response = self.client.post("/api/run", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["outputs"][0]["value"], "Combined result")
+        first, middle, last, final = [call.args[0][-1].content for call in model.invoke.call_args_list]
+        self.assertIn("Opening fact", first)
+        self.assertIn("beta", middle)
+        self.assertIn("closing fact", last)
+        self.assertTrue(all(len(section) <= 6_000 for section in (first, middle, last)))
+        self.assertEqual(final, "Opening fact\n\nMiddle fact\n\nClosing fact")
+
     def test_pdf_chat_passes_relevant_pages_and_conversation_history(self):
         passage = PdfPage(page=3, text="An unopened item can be returned within 30 days.")
         payload = {

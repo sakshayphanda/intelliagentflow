@@ -6,6 +6,9 @@ import type { Agent } from '../agents/agents'
 import { extractPdf } from '../chat/api'
 import { StepIcon } from './StepNode'
 
+// The PDF extractor accepts 60,000 characters across 40 pages. Include page separators.
+const maxWorkflowInput = 60_000 + 2 * (40 - 1)
+
 type InspectorProps = {
   open: boolean
   node: FlowNode | undefined
@@ -162,8 +165,9 @@ function DocumentFields({ value, onChange }: { value: string; onChange: (value: 
 
   return <>
     <label className="field">Input text
-      <textarea rows={7} value={value} maxLength={10000} disabled={loading}
+      <textarea rows={7} value={value} maxLength={Math.max(maxWorkflowInput, value.length)} disabled={loading}
         onChange={event => { setError(''); onChange(event.target.value) }} />
+      {value.length > 10_000 && <small>AI steps process long input in sections.</small>}
     </label>
     <label className="field">Load a text file or PDF
       <input type="file" accept=".txt,text/plain,.pdf,application/pdf" disabled={loading} onChange={loadDocument} />
@@ -176,16 +180,14 @@ function DocumentFields({ value, onChange }: { value: string; onChange: (value: 
 async function readDocument(file: File) {
   if (/\.pdf$/i.test(file.name)) {
     const document = await extractPdf(file)
-    const text = document.pages.map(page => page.text).join('\n\n')
-    if (text.length > 10_000) throw new Error('This PDF exceeds the 10,000-character limit for a workflow Input.')
-    return text
+    return document.pages.map(page => page.text).join('\n\n')
   }
-  if (!/\.txt$/i.test(file.name) || file.size > 40_000) {
-    throw new Error('Choose a PDF or a .txt file under 40 KB.')
+  if (!/\.txt$/i.test(file.name) || file.size > maxWorkflowInput * 4) {
+    throw new Error('Choose a PDF or a UTF-8 text file within the workflow input limit.')
   }
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
-  if (!text.trim() || text.includes('\0') || text.length > 10_000) {
-    throw new Error('Use a text file with 1 to 10,000 characters.')
+  if (!text.trim() || text.includes('\0') || [...text].length > maxWorkflowInput) {
+    throw new Error(`Use a text file with 1 to ${maxWorkflowInput.toLocaleString()} characters.`)
   }
   return text
 }

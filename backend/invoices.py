@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.document_text import SINGLE_CALL_TEXT_LIMIT, document_splitter
 from backend.invoice_policy import PolicyPassage
 from backend.ollama import chat
 
@@ -48,18 +49,20 @@ LABELS = {
 
 
 def extract_local(text: str) -> Invoice:
-    fields = {}
+    values_by_label: dict[str, set[str]] = {}
     for line in text.splitlines():
         label, separator, value = line.partition(":")
         if separator and value.strip():
-            key = re.sub(r"[.\s]+", " ", label.strip().casefold()).strip()
-            fields.setdefault(key, set()).add(value.strip())
+            normalized_label = re.sub(r"[.\s]+", " ", label.strip().casefold()).strip()
+            values_by_label.setdefault(normalized_label, set()).add(value.strip())
 
-    def first_value(labels: tuple[str, ...]) -> str | None:
-        values = {value for label in labels for value in fields.get(label, ())}
-        return next(iter(values)) if len(values) == 1 else None
+    invoice_fields = {}
+    for field_name, labels in LABELS.items():
+        values = {value for label in labels for value in values_by_label.get(label, ())}
+        # Missing and conflicting values stay blank so validation can flag them.
+        invoice_fields[field_name] = next(iter(values)) if len(values) == 1 else None
 
-    return Invoice(**{field: first_value(labels) for field, labels in LABELS.items()})
+    return Invoice(**invoice_fields)
 
 
 EXTRACTION_PROMPT = (
@@ -71,6 +74,21 @@ EXTRACTION_PROMPT = (
 
 
 def extract_with_ai(text: str) -> Invoice:
+    if len(text) <= SINGLE_CALL_TEXT_LIMIT:
+        return extract_invoice_section(text)
+
+    candidates = {field: set() for field in Invoice.model_fields}
+    for chunk in document_splitter.split_text(text):
+        for field, value in extract_invoice_section(chunk).model_dump().items():
+            if value is not None:
+                candidates[field].add(value)
+
+    # Conflicting evidence across sections stays blank so validation can flag it.
+    return Invoice(**{field: next(iter(values)) if len(values) == 1 else None
+                      for field, values in candidates.items()})
+
+
+def extract_invoice_section(text: str) -> Invoice:
     try:
         return extract_with_ollama(text)
     except (HTTPException, ValueError) as error:
@@ -80,10 +98,11 @@ def extract_with_ai(text: str) -> Invoice:
 
 
 def extract_with_ollama(text: str) -> Invoice:
-    message = chat([
+    messages = [
         {"role": "system", "content": EXTRACTION_PROMPT},
         {"role": "user", "content": text},
-    ], format=Invoice.model_json_schema())
+    ]
+    message = chat(messages, format=Invoice.model_json_schema())
     return Invoice.model_validate_json(message.get("content", ""))
 
 
@@ -108,21 +127,23 @@ def extract_with_openai_usage(text: str) -> tuple[Invoice, dict]:
 
 
 def openai_request(text: str, api_key: str, model: str) -> Request:
+    invoice_format = {
+        "type": "json_schema",
+        "name": "invoice",
+        "strict": True,
+        "schema": Invoice.model_json_schema(),
+    }
+    payload = {
+        "model": model,
+        "store": False,
+        "instructions": EXTRACTION_PROMPT,
+        "input": text,
+        "max_output_tokens": 1000,
+        "text": {"format": invoice_format},
+    }
     return Request(
         "https://api.openai.com/v1/responses",
-        data=json.dumps({
-            "model": model,
-            "store": False,
-            "instructions": EXTRACTION_PROMPT,
-            "input": text,
-            "max_output_tokens": 1000,
-            "text": {"format": {
-                "type": "json_schema",
-                "name": "invoice",
-                "strict": True,
-                "schema": Invoice.model_json_schema(),
-            }},
-        }).encode(),
+        data=json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         method="POST",
     )
@@ -147,6 +168,7 @@ def number(value: str | None) -> Decimal | None:
 
 
 def check_invoice(invoice: Invoice) -> InvoiceCheck:
+    """Apply the same business rules to records from the parser and both models."""
     issues = field_issues(invoice) + amount_issues(invoice)
     return InvoiceCheck(invoice=invoice, issues=issues)
 
