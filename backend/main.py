@@ -7,12 +7,20 @@ from time import monotonic
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException
+from httpx import RequestError
+from ollama import ResponseError
 from pydantic import BaseModel, Field, StringConstraints
 
 from backend.agents import AgentConfig, run_agent
+from backend.chat import router as chat_router
+from backend.invoice_policy import search_policy
 from backend.invoices import Invoice, InvoiceCheck, check_invoice, extract_local, extract_with_ai
+from backend.mcp_tools import list_tools
+from backend.pdf_documents import router as pdf_router
 
 app = FastAPI(title="IntelliAgentFlow")
+app.include_router(chat_router)
+app.include_router(pdf_router)
 
 
 class Step(BaseModel):
@@ -46,6 +54,7 @@ class InvoiceExtractStep(Step):
 
 class InvoiceCheckStep(Step):
     kind: Literal["invoice_check"]
+    policy: Literal["off", "lexical", "hybrid"] = "off"
 
 
 class ApprovalStep(Step):
@@ -138,6 +147,11 @@ def pause(execution: Execution) -> RunResult:
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/mcp/tools")
+async def mcp_tools():
+    return [{"name": tool["name"], "description": tool["description"]} for tool in (await list_tools()).values()]
 
 
 @app.post("/api/run")
@@ -270,6 +284,12 @@ def execute_branch(node: ConditionStep | InvoiceCheckStep, value: StepValue) -> 
         if not isinstance(value, Invoice):
             raise HTTPException(422, f"{node.label} expects a record from Extract invoice.")
         value = check_invoice(value)
+        if node.policy != "off":
+            query = " ".join(value.issues) if value.issues else "Export validated invoices as structured JSON"
+            try:
+                value.policy_evidence = search_policy(query, mode=node.policy)
+            except (OSError, RequestError, ResponseError, ValueError) as error:
+                raise HTTPException(503, "Invoice policy search is unavailable. Check Ollama and its embedding model.") from error
         branch, label = ("false", "Needs review") if value.issues else ("true", "Valid")
 
     return StepResult(

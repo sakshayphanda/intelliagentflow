@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Check, ChevronRight, CircleHelp, GitFork, Layers3, Pencil, Play, Save } from 'lucide-react'
+import { Check, ChevronRight, CircleHelp, GitFork, Layers3, Pencil, Play, Plus, Save, Trash2 } from 'lucide-react'
+import type { SavedWorkflow } from '../workflow'
 
-export type WorkspaceView = 'builder' | 'agents'
+export type WorkspaceView = 'builder' | 'agents' | 'chat'
 
 export function EditorHeader({ view, onNavigate }: { view: WorkspaceView; onNavigate: (view: WorkspaceView) => void }) {
   const [help, setHelp] = useState(false)
@@ -12,20 +13,51 @@ export function EditorHeader({ view, onNavigate }: { view: WorkspaceView; onNavi
         <ChevronRight size={14} aria-hidden="true" />
         <button aria-current={view === 'builder' ? 'page' : undefined} onClick={() => onNavigate('builder')}>Builder</button>
         <button aria-current={view === 'agents' ? 'page' : undefined} onClick={() => onNavigate('agents')}>Agents</button>
+        <button aria-current={view === 'chat' ? 'page' : undefined} onClick={() => onNavigate('chat')}>Chat</button>
       </nav>
       <button className="icon-button help-button" title="Workflow help" aria-label="Workflow help"
         aria-expanded={help} onClick={() => setHelp(!help)}><CircleHelp size={19} /></button>
       {help && <aside className="help-popover">
         <strong>Building a workflow</strong>
         <p>Click or drag a step onto the canvas. Drag between step ports to connect them. Select a step to edit its settings.</p>
-        <p>Use Delete or Backspace to remove a selected step or connection. Save stores your workflow in this browser.</p>
+        <p>Use Delete or Backspace to remove a selected step or connection. Use Saved workflows to reopen workflows stored in this browser.</p>
       </aside>}
     </header>
   )
 }
 
+type LibraryControls = {
+  workflows: SavedWorkflow[]
+  selectedId: string
+  busy: boolean
+  error: string
+  onSelect: (id: string) => void
+  onCreate: () => void
+  onEdit: () => void
+  onDelete: () => void
+}
+
+export function WorkflowLibraryControls({ workflows, selectedId, busy, error,
+  onSelect, onCreate, onEdit, onDelete }: LibraryControls) {
+  return <section className="workflow-library" aria-label="Manage workflows">
+    <label htmlFor="saved-workflows">Saved workflows</label>
+    <select id="saved-workflows" value={selectedId} onChange={event => onSelect(event.target.value)}>
+      <option value="" disabled>{workflows.length ? 'Choose a workflow' : 'No saved workflows'}</option>
+      {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}
+    </select>
+    <button className="button secondary" type="button" onClick={onEdit}
+      disabled={busy || !selectedId}><Pencil size={14} /> Edit</button>
+    <button className="button secondary" type="button" onClick={onDelete}
+      disabled={busy || !selectedId}><Trash2 size={14} /> Delete</button>
+    <button className="button secondary" type="button" onClick={onCreate}
+      disabled={busy}><Plus size={15} /> New workflow</button>
+    {error && <small className="error-message" role="alert">{error}</small>}
+  </section>
+}
+
 type ToolbarProps = {
   name: string
+  saved: boolean
   dirty: boolean
   saveError: string
   running: boolean
@@ -35,7 +67,7 @@ type ToolbarProps = {
   onRun: () => void
 }
 
-export function WorkflowToolbar({ name, dirty, saveError, running, waiting, onNameChange, onSave, onRun }: ToolbarProps) {
+export function WorkflowToolbar({ name, saved, dirty, saveError, running, waiting, onNameChange, onSave, onRun }: ToolbarProps) {
   return (
     <section className="workflow-bar" aria-label="Workflow controls">
       <div className="workflow-heading">
@@ -51,7 +83,7 @@ export function WorkflowToolbar({ name, dirty, saveError, running, waiting, onNa
       </div>
       <div className="workflow-actions">
         <span className="save-status" role="status">
-          {saveError || (dirty ? <><i />Unsaved changes</> : <><Check size={16} /> Up to date</>)}
+          {saveError || (dirty ? <><i />Unsaved changes</> : saved ? <><Check size={16} /> Saved</> : 'Not saved')}
         </span>
         <button className="button secondary" aria-label="Save workflow" onClick={onSave}><Save size={16} /> <span>Save</span></button>
         <button className="button primary" onClick={() => onRun()} disabled={running || waiting}>

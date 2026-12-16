@@ -16,12 +16,14 @@ export const stepTypes = {
 export type StepKind = keyof typeof stepTypes
 export type Operation = 'trim' | 'uppercase' | 'lowercase'
 export type Extraction = 'local' | 'openai'
+export type PolicySearch = 'off' | 'lexical' | 'hybrid'
 export type StepData = {
   kind: StepKind
   label: string
   value: string
   operation?: Operation
   extraction?: Extraction
+  policy?: PolicySearch
   agentId?: string
 }
 export const nodeDragType = 'application/intelliflow'
@@ -45,7 +47,12 @@ export const invoiceFields = {
 }
 
 export type Invoice = Record<keyof typeof invoiceFields, string | null>
-export type CheckedInvoice = { invoice: Invoice; issues: string[]; review: string | null }
+export type CheckedInvoice = {
+  invoice: Invoice
+  issues: string[]
+  review: string | null
+  policy_evidence?: { citation: string; text: string }[]
+}
 export type StepValue = string | Invoice | CheckedInvoice | null
 export type FlowNode = Node<StepData, 'step'>
 export type Workflow = { name: string; nodes: FlowNode[]; edges: Edge[] }
@@ -107,7 +114,15 @@ export const starter: Workflow = {
 }
 
 export const invoiceWorkspace = new URLSearchParams(window.location.search).get('example') === 'invoice'
-export const storageKey = invoiceWorkspace ? 'intelliflow.invoice.v1' : 'intelliflow.workflow.v1'
+const legacyStorageKey = invoiceWorkspace ? 'intelliflow.invoice.v1' : 'intelliflow.workflow.v1'
+const libraryStorageKey = invoiceWorkspace ? 'intelliflow.invoice-library.v1' : 'intelliflow.workflow-library.v1'
+
+export type SavedWorkflow = Workflow & { id: string }
+export type WorkflowLibrary = { workflows: SavedWorkflow[]; activeId: string | null }
+
+export function blankWorkflow(): SavedWorkflow {
+  return { id: crypto.randomUUID(), name: 'Untitled workflow', nodes: [], edges: [] }
+}
 
 export function serialize(workflow: Workflow): string {
   const { name, nodes, edges } = workflow
@@ -118,13 +133,23 @@ export function serialize(workflow: Workflow): string {
   })
 }
 
-export function loadWorkflow(): Workflow {
+export function loadWorkflowLibrary(): WorkflowLibrary {
   try {
-    const saved = localStorage.getItem(storageKey)
-    return saved ? JSON.parse(saved) : starter
+    const saved = localStorage.getItem(libraryStorageKey)
+    if (saved) return JSON.parse(saved)
+    const legacy = localStorage.getItem(legacyStorageKey)
+    if (legacy) {
+      const workflow = { ...JSON.parse(legacy), id: 'legacy' }
+      return { workflows: [workflow], activeId: workflow.id }
+    }
   } catch {
-    return starter
+    // The editor still opens if browser storage is unavailable.
   }
+  return { workflows: [], activeId: null }
+}
+
+export function saveWorkflowLibrary(library: WorkflowLibrary) {
+  localStorage.setItem(libraryStorageKey, JSON.stringify(library))
 }
 
 async function sendRun(path: string, payload: unknown, workflow?: Workflow): Promise<RunResult> {

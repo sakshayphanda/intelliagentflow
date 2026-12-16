@@ -7,8 +7,9 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from backend.invoice_policy import PolicyPassage
 from backend.ollama import chat
 
 
@@ -30,6 +31,7 @@ class InvoiceCheck(BaseModel):
     invoice: Invoice
     issues: list[str]
     review: str | None = None
+    policy_evidence: list[PolicyPassage] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 LABELS = {
@@ -70,18 +72,27 @@ EXTRACTION_PROMPT = (
 
 def extract_with_ai(text: str) -> Invoice:
     try:
-        message = chat([
-            {"role": "system", "content": EXTRACTION_PROMPT},
-            {"role": "user", "content": text},
-        ], format=Invoice.model_json_schema())
-        return Invoice.model_validate_json(message.get("content", ""))
+        return extract_with_ollama(text)
     except (HTTPException, ValueError) as error:
         if not os.environ.get("OPENAI_API_KEY") or not os.environ.get("INTELLIFLOW_OPENAI_MODEL"):
             raise HTTPException(503, "Ollama extraction failed and OpenAI fallback is not configured. Set OPENAI_API_KEY and INTELLIFLOW_OPENAI_MODEL.") from error
     return extract_with_openai(text)
 
 
+def extract_with_ollama(text: str) -> Invoice:
+    message = chat([
+        {"role": "system", "content": EXTRACTION_PROMPT},
+        {"role": "user", "content": text},
+    ], format=Invoice.model_json_schema())
+    return Invoice.model_validate_json(message.get("content", ""))
+
+
 def extract_with_openai(text: str) -> Invoice:
+    invoice, _ = extract_with_openai_usage(text)
+    return invoice
+
+
+def extract_with_openai_usage(text: str) -> tuple[Invoice, dict]:
     api_key = os.environ.get("OPENAI_API_KEY")
     model = os.environ.get("INTELLIFLOW_OPENAI_MODEL")
     if not api_key or not model:
@@ -91,7 +102,7 @@ def extract_with_openai(text: str) -> Invoice:
     try:
         with urlopen(request, timeout=30) as response:
             body = json.load(response)
-        return read_openai_invoice(body)
+        return read_openai_invoice(body), body.get("usage") or {}
     except (URLError, TimeoutError, ValueError) as error:
         raise HTTPException(502, "OpenAI invoice extraction failed. Check the provider configuration and retry.") from error
 

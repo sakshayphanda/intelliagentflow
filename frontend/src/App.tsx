@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AgentLibrary } from './agents/AgentLibrary'
 import { loadAgents, saveAgents, type Agent } from './agents/agents'
+import { ChatWorkspace } from './chat/ChatWorkspace'
 import { EditorHeader, type WorkspaceView } from './editor/EditorHeader'
 import { WorkflowWorkspace } from './editor/WorkflowWorkspace'
 
@@ -19,6 +20,7 @@ export default function App() {
     <div className="app">
       <EditorHeader view={view} onNavigate={setView} />
       {view === 'agents' && <AgentLibrary agents={agents} onSave={saveAgent} />}
+      <ChatWorkspace active={view === 'chat'} />
       <WorkflowWorkspace active={view === 'builder'} agents={agents} onManageAgents={() => setView('agents')} />
     </div>
   )

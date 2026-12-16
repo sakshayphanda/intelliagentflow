@@ -2,10 +2,9 @@ import { useRef, useState } from 'react'
 import {
   addEdge, useEdgesState, useNodesState, useReactFlow, type Connection, type Edge, type XYPosition,
 } from '@xyflow/react'
-import { loadWorkflow, serialize, stepTypes, storageKey, type FlowNode, type StepData, type StepKind } from '../workflow'
+import { serialize, stepTypes, type Workflow, type FlowNode, type StepData, type StepKind } from '../workflow'
 
-export function useWorkflowEditor() {
-  const [initial] = useState(loadWorkflow)
+export function useWorkflowEditor(initial: Workflow, onSave: (workflow: Workflow) => void) {
   const [name, setName] = useState(initial.name)
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialSelection(initial.nodes))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges)
@@ -13,7 +12,22 @@ export function useWorkflowEditor() {
   const flow = useReactFlow<FlowNode, Edge>()
   const selected = nodes.find(node => node.selected)
   const workflow = { name, nodes, edges }
-  const { save, dirty, saveError } = useWorkflowSave(serialize(workflow))
+  const serialized = serialize(workflow)
+  const [snapshot, setSnapshot] = useState(() => serialize(initial))
+  const [saveError, setSaveError] = useState('')
+
+  function save() {
+    const savedName = name.trim() || 'Untitled workflow'
+    const saved = serialize({ ...workflow, name: savedName })
+    try {
+      onSave(JSON.parse(saved))
+      setName(savedName)
+      setSnapshot(saved)
+      setSaveError('')
+    } catch {
+      setSaveError('Browser storage is unavailable.')
+    }
+  }
 
   function insert(kind: StepKind, position?: XYPosition) {
     const location = position ?? nextNodePosition(nodes, canvasCenter())
@@ -43,25 +57,8 @@ export function useWorkflowEditor() {
     canvasRef, workflow, setName, selected, onNodesChange, onEdgesChange, insert, updateStep, deleteStep,
     canConnect: (connection: Connection | Edge) => canConnect(connection, edges),
     connect: (connection: Connection) => setEdges(current => addEdge(connection, current)),
-    save, dirty, saveError,
+    save, dirty: serialized !== snapshot, saveError,
   }
-}
-
-function useWorkflowSave(serialized: string) {
-  const [snapshot, setSnapshot] = useState(serialized)
-  const [saveError, setSaveError] = useState('')
-
-  function save() {
-    try {
-      localStorage.setItem(storageKey, serialized)
-      setSnapshot(serialized)
-      setSaveError('')
-    } catch {
-      setSaveError('Browser storage is unavailable.')
-    }
-  }
-
-  return { save, dirty: serialized !== snapshot, saveError }
 }
 
 function initialSelection(nodes: FlowNode[]) {

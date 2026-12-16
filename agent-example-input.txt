@@ -1,0 +1,7 @@
+Project update: Customer onboarding pilot
+
+The pilot launched on Monday with 12 customers. Nine completed setup without help. Three asked for assistance finding the data import guide.
+
+The team will add a link to the import guide on the welcome screen before Friday. Maya will update the welcome email, and Arjun will check whether the change reduces support requests next week.
+
+One customer reported a blank screen after uploading a CSV. Support reproduced the issue with a file containing empty rows and sent the details to engineering. The fix is pending.

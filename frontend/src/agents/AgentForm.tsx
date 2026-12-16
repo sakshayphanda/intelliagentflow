@@ -39,6 +39,7 @@ export function AgentForm({ agent, onSave }: Props) {
       <h2>{draft.id ? 'Edit agent' : 'Create agent'}</h2>
       <AgentFields draft={draft} onUpdate={update} />
       <ToolPicker tools={draft.tools} onChange={tools => update({ tools })} />
+      <McpToolPicker selected={draft.mcpTools ?? []} onChange={mcpTools => update({ mcpTools })} />
       <div className="agent-form-actions">
         <button className="button primary" type="submit"><Save size={16} /> Save agent</button>
         <span role="status">{status}</span>
@@ -79,6 +80,51 @@ function ToolPicker({ tools, onChange }: { tools: ToolName[]; onChange: (tools: 
             event.target.checked ? [...tools, tool] : tools.filter(current => current !== tool),
           )} />
           <span><strong>{toolLabels[tool].name}</strong><small>{toolLabels[tool].description}</small></span>
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+type McpTool = { name: string; description: string }
+
+function McpToolPicker({ selected, onChange }: { selected: string[]; onChange: (tools: string[]) => void }) {
+  const [available, setAvailable] = useState<McpTool[]>([])
+  const [loading, setLoading] = useState(false)
+  const [status, setStatus] = useState('')
+
+  async function loadTools() {
+    setLoading(true)
+    setStatus('')
+    try {
+      const response = await fetch('/api/mcp/tools')
+      if (!response.ok) throw new Error()
+      const tools: McpTool[] = await response.json()
+      setAvailable(tools)
+      if (!tools.length) setStatus('No approved MCP tools are available on the server.')
+    } catch {
+      setAvailable([])
+      setStatus('Could not load MCP tools. Check the server configuration.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const saved = selected.filter(name => !available.some(tool => tool.name === name))
+  const options = [...available, ...saved.map(name => ({ name, description: 'Saved selection' }))]
+  return (
+    <fieldset className="agent-tools">
+      <legend>MCP tools</legend>
+      <button className="button" type="button" disabled={loading} onClick={loadTools}>
+        {loading ? 'Loading…' : 'Load MCP tools'}
+      </button>
+      {status && <small role="status">{status}</small>}
+      {options.map(({ name, description }) => (
+        <label key={name}>
+          <input type="checkbox" checked={selected.includes(name)}
+            disabled={selected.length >= 20 && !selected.includes(name)}
+            onChange={event => onChange(event.target.checked ? [...selected, name] : selected.filter(tool => tool !== name))} />
+          <span><strong>{name.replace(/^mcp_/, '')}</strong><small>{description}</small></span>
         </label>
       ))}
     </fieldset>

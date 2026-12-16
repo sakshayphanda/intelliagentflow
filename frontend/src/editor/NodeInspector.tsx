@@ -1,8 +1,9 @@
 import { useState, type ChangeEvent } from 'react'
 import { CornerDownRight, PanelRight, Trash2 } from 'lucide-react'
 import { branchingSteps, branchLabels, operations, stepTypes,
-  type Extraction, type FlowNode, type Operation, type StepData } from '../workflow'
+  type Extraction, type FlowNode, type Operation, type PolicySearch, type StepData } from '../workflow'
 import type { Agent } from '../agents/agents'
+import { extractPdf } from '../chat/api'
 import { StepIcon } from './StepNode'
 
 type InspectorProps = {
@@ -79,7 +80,16 @@ function StepFields({ data, onUpdate }: Pick<ConfigurationProps, 'data' | 'onUpd
     case 'invoice_extract':
       return <ExtractionField mode={data.extraction ?? 'local'} onChange={extraction => onUpdate({ extraction })} />
     case 'invoice_check':
-      return <p className="field-hint">Checks required fields, date and GSTIN formats, and whether amounts reconcile.</p>
+      return <>
+        <p className="field-hint">Checks required fields, date and GSTIN formats, and whether amounts reconcile.</p>
+        <label className="field">Invoice policy evidence
+          <select value={data.policy ?? 'off'} onChange={event => onUpdate({ policy: event.target.value as PolicySearch })}>
+            <option value="off">Off</option>
+            <option value="lexical">Local keyword search</option>
+            <option value="hybrid">Hybrid search with Ollama</option>
+          </select>
+        </label>
+      </>
     case 'approval':
       return <p className="field-hint">Pauses the run until a reviewer approves or rejects the record.</p>
     case 'transform':
@@ -133,34 +143,45 @@ function OperationField({ operation, onChange }: { operation: Operation; onChang
 
 function DocumentFields({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
 
   async function loadDocument(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file) return
+    if (!file || loading) return
     setError('')
+    setLoading(true)
     try {
       onChange(await readDocument(file))
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'The text file could not be read.')
+      setError(error instanceof Error ? error.message : 'The file could not be read.')
+    } finally {
+      setLoading(false)
     }
   }
 
   return <>
     <label className="field">Input text
-      <textarea rows={7} value={value} maxLength={10000}
+      <textarea rows={7} value={value} maxLength={10000} disabled={loading}
         onChange={event => { setError(''); onChange(event.target.value) }} />
     </label>
-    <label className="field">Load a text file
-      <input type="file" accept=".txt,text/plain" onChange={loadDocument} />
+    <label className="field">Load a text file or PDF
+      <input type="file" accept=".txt,text/plain,.pdf,application/pdf" disabled={loading} onChange={loadDocument} />
     </label>
+    {loading && <small className="field-hint" role="status">Reading file…</small>}
     {error && <small className="file-error" role="alert">{error}</small>}
   </>
 }
 
 async function readDocument(file: File) {
+  if (/\.pdf$/i.test(file.name)) {
+    const document = await extractPdf(file)
+    const text = document.pages.map(page => page.text).join('\n\n')
+    if (text.length > 10_000) throw new Error('This PDF exceeds the 10,000-character limit for a workflow Input.')
+    return text
+  }
   if (!/\.txt$/i.test(file.name) || file.size > 40_000) {
-    throw new Error('Choose a .txt file under 40 KB.')
+    throw new Error('Choose a PDF or a .txt file under 40 KB.')
   }
   const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
   if (!text.trim() || text.includes('\0') || text.length > 10_000) {

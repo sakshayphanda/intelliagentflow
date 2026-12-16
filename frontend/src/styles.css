@@ -46,6 +46,19 @@ svg { flex: none; }
 }
 .help-popover p { margin-top: 8px; color: var(--muted); font-size: 12px; }
 
+.workflow-library {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 25px;
+  border-bottom: 1px solid var(--line); flex: none;
+}
+.workflow-library label { color: var(--muted); font-size: 12px; font-weight: 650; }
+.workflow-library select {
+  width: min(225px, 100%); min-height: 32px; padding: 4px 7px; background: white;
+  color: #353c51; border: 1px solid #dce0ed; border-radius: 7px;
+}
+.workflow-library .button { min-height: 32px; }
+.workflow-library .button:disabled { opacity: .55; }
+.workflow-library .error-message { flex-basis: 100%; }
+
 .workflow-bar {
   min-height: 85px; display: flex; align-items: center; justify-content: space-between;
   padding: 15px 25px; gap: 16px; border-bottom: 1px solid var(--line); flex: none;
@@ -246,7 +259,7 @@ svg { flex: none; }
   .inspector.mobile-open { right: 0; }
 }
 @media (max-width: 560px) {
-  .topbar, .workflow-bar { padding-left: 12px; padding-right: 12px; }
+  .topbar, .workflow-bar, .workflow-library { padding-left: 12px; padding-right: 12px; }
   .topbar, .workflow-heading, .workflow-actions { gap: 8px; }
   .workflow-icon, .save-status, .edit-name { display: none; }
   .workflow-name input { font-size: 17px; max-width: 46vw; }
@@ -279,6 +292,48 @@ svg { flex: none; }
   color: var(--muted); font-size: 12px; font-weight: 650;
 }
 .workspace-nav button:hover, .workspace-nav button[aria-current="page"] { color: var(--purple); background: #eeebff; }
+
+.chat-workspace {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--canvas);
+}
+.chat-header, .chat-compose {
+  display: flex; gap: 12px; padding: 14px max(16px, calc((100% - 760px) / 2));
+  background: white; flex: none;
+}
+.chat-header { align-items: center; border-bottom: 1px solid var(--line); }
+.chat-header h1 { font-size: 19px; margin: 0 0 3px; }
+.chat-header p, .chat-empty span, .chat-status { color: var(--muted); font-size: 12px; }
+.chat-header > button { margin-left: auto; }
+.chat-transcript {
+  display: flex; flex-direction: column; gap: 14px; overflow-y: auto; flex: 1; min-height: 0;
+  padding: 20px max(16px, calc((100% - 760px) / 2));
+}
+.chat-empty {
+  margin: auto; display: grid; justify-items: center; gap: 10px; text-align: center; overflow-wrap: anywhere;
+}
+.chat-empty svg { color: var(--purple); }
+.chat-message {
+  align-self: flex-start; max-width: min(92%, 650px); padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: 11px; background: white; overflow-wrap: anywhere;
+}
+.chat-message.question { align-self: flex-end; background: #eeebff; border-color: #e6e0ff; }
+.chat-message > small { display: block; color: var(--muted); font-size: 11px; font-weight: 650; margin-bottom: 4px; }
+.chat-message p { white-space: pre-wrap; line-height: 1.55; }
+.chat-sources { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.chat-sources summary { cursor: pointer; color: var(--purple); font-weight: 650; }
+.chat-sources blockquote { margin: 8px 0 0; padding: 4px 10px; border-left: 2px solid var(--line); }
+.chat-compose { flex-direction: column; gap: 8px; border-top: 1px solid var(--line); }
+.chat-compose-row { display: flex; align-items: center; gap: 8px; }
+.chat-compose textarea {
+  flex: 1; min-width: 0; min-height: 40px; max-height: 144px; resize: vertical; border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; color: inherit;
+}
+.chat-attachment { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.chat-attachment > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-fallback { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.chat-compose .error-message { color: #a92e3a; font-size: 12px; }
+.chat-workspace button:disabled { opacity: .55; }
+
 .agents-page { flex: 1; min-height: 0; overflow: auto; background: var(--canvas); }
 .agents-heading {
   display: flex; gap: 13px; align-items: center; min-height: 85px; padding: 15px 25px;
@@ -323,4 +378,12 @@ svg { flex: none; }
   .workspace-nav button { padding: 7px; }
   .agents-heading, .agents-layout { padding: 12px; }
   .agents-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+
+@media (max-width: 400px) {
+  .topbar { padding-inline: 8px; gap: 5px; }
+  .topbar .brand { font-size: 13px; gap: 5px; }
+  .topbar .brand-icon { width: 25px; height: 25px; }
+  .topbar .workspace-nav button { padding-inline: 3px; }
+  .topbar .help-button { width: 27px; }
 }
