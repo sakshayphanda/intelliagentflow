@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 
 from backend.agents import AgentConfig, run_agent
-from backend.invoices import Invoice, InvoiceCheck, check_invoice, extract_local, extract_with_openai
+from backend.invoices import Invoice, InvoiceCheck, check_invoice, extract_local, extract_with_ai
 
 app = FastAPI(title="IntelliAgentFlow")
 
@@ -285,7 +285,7 @@ def process_value(node: WorkflowStep, value: StepValue) -> StepValue:
         text = require_text(node, value)
         if not text.strip():
             raise HTTPException(422, "Enter invoice text before running extraction.")
-        return extract_with_openai(text) if node.extraction == "openai" else extract_local(text)
+        return extract_with_ai(text) if node.extraction == "openai" else extract_local(text)
     if isinstance(node, OutputStep) and node.value and isinstance(value, str):
         return f"{node.value}: {value}"
     return value

@@ -33,7 +33,7 @@ function describeStep({ kind, value, operation, extraction }: StepData) {
     case 'input':
       return value.split('\n')[0] || stepTypes.input.description
     case 'invoice_extract':
-      return extraction === 'openai' ? 'OpenAI extraction' : 'Local extraction'
+      return extraction === 'openai' ? 'AI extraction' : 'Local extraction'
     case 'condition':
       return `Contains “${value || '…'}”`
     case 'transform':

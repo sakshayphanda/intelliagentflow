@@ -144,8 +144,9 @@ svg { flex: none; }
 .step-text strong, .step-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .step-text span { font-size: 11px; color: var(--muted); }
 .step-node .react-flow__handle {
-  width: 9px; height: 9px; border: 1.5px solid #8993ad; background: white;
+  width: 14px; height: 14px; border: 2px solid #6855d6; background: white;
 }
+.step-node .react-flow__handle.source { background: #6855d6; }
 .step-node.is-selected .react-flow__handle { border-color: #6957d6; }
 .step-node .react-flow__handle:hover { background: #6855d6; border-color: #6855d6; }
 .edge-label {

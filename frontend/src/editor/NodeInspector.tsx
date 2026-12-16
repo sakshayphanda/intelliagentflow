@@ -112,10 +112,10 @@ function ExtractionField({ mode, onChange }: { mode: Extraction; onChange: (mode
     <label className="field">Extraction method
       <select value={mode} onChange={event => onChange(event.target.value as Extraction)}>
         <option value="local">Local · labeled text</option>
-        <option value="openai">OpenAI · structured extraction</option>
+        <option value="openai">AI · structured extraction</option>
       </select>
       <small>{mode === 'openai'
-        ? 'Sends invoice text to OpenAI using the server’s configured model.'
+        ? 'Uses Ollama first, then sends invoice text to OpenAI if Ollama fails.'
         : 'Reads fields such as “Invoice number: INV-2048” from separate lines.'}</small>
     </label>
   )

@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from backend.invoices import extract_local
+from backend.ollama import chat
 
 ToolName = Literal["count_words", "extract_invoice_fields"]
 TOOL_DESCRIPTIONS = {
@@ -32,6 +33,48 @@ class ToolArguments(BaseModel):
 
 
 def run_agent(agent: AgentConfig, text: str) -> str:
+    if len(text) > 10_000:
+        raise HTTPException(422, "Agent input must be at most 10,000 characters.")
+    try:
+        return run_ollama_agent(agent, text)
+    except HTTPException as error:
+        if not os.environ.get("OPENAI_API_KEY") or not (agent.model or os.environ.get("INTELLIFLOW_OPENAI_MODEL")):
+            raise HTTPException(503, "Ollama failed and OpenAI fallback is not configured. Set OPENAI_API_KEY and INTELLIFLOW_OPENAI_MODEL (or an agent fallback model).") from error
+    return run_openai_agent(agent, text)
+
+
+def run_ollama_agent(agent: AgentConfig, text: str) -> str:
+    messages = [{"role": "system", "content": agent.prompt}, {"role": "user", "content": text}]
+    options = {}
+    if agent.tools:
+        options["tools"] = [
+            {"type": "function", "function": {
+                "name": name, "description": TOOL_DESCRIPTIONS[name],
+                "parameters": ToolArguments.model_json_schema(),
+            }} for name in sorted(agent.tools)
+        ]
+    for turn in range(MAX_TOOL_CALLS + 1):
+        message = chat(messages, **options)
+        calls = message.get("tool_calls", [])
+        if not calls:
+            content = message.get("content")
+            if not isinstance(content, str) or not content.strip():
+                raise HTTPException(502, "Ollama did not return text.")
+            return content.strip()
+        if not isinstance(calls, list) or turn == MAX_TOOL_CALLS or len(calls) != 1:
+            raise HTTPException(502, "The agent exceeded its tool-call limit.")
+        function = calls[0].get("function") if isinstance(calls[0], dict) else None
+        if not isinstance(function, dict):
+            raise HTTPException(502, "Ollama returned an invalid tool call.")
+        result = tool_result(agent, {
+            "name": function.get("name"), "call_id": str(turn),
+            "arguments": json.dumps(function.get("arguments")),
+        })
+        messages.extend([message, {"role": "tool", "tool_name": function["name"], "content": result["output"]}])
+    raise RuntimeError("Unreachable agent state")
+
+
+def run_openai_agent(agent: AgentConfig, text: str) -> str:
     api_key = os.environ.get("OPENAI_API_KEY")
     model = agent.model or os.environ.get("INTELLIFLOW_OPENAI_MODEL")
     if not api_key or not model:

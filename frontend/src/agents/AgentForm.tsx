@@ -56,10 +56,10 @@ function AgentFields({ draft, onUpdate }: { draft: Agent; onUpdate: (fields: Par
     <label className="field">Description
       <input value={draft.description} maxLength={300} onChange={event => onUpdate({ description: event.target.value })} />
     </label>
-    <label className="field">OpenAI model
+    <label className="field">OpenAI fallback model
       <input value={draft.model} maxLength={120} placeholder="Server default"
         onChange={event => onUpdate({ model: event.target.value })} />
-      <small>Agent runs send the incoming workflow data to OpenAI.</small>
+      <small>Runs use Ollama first, then OpenAI if Ollama fails. This model overrides the OpenAI fallback only.</small>
     </label>
     <label className="field">System prompt
       <textarea rows={6} value={draft.prompt} maxLength={6000} required
